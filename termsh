@@ -41,6 +41,7 @@ copy_skill_dir() {
   local dest_root
   for dest_root in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
     mkdir -p "$dest_root"
+    [[ -e "$dest_root/$name" ]] && chmod -R u+w "$dest_root/$name" 2>/dev/null || true
     rm -rf "${dest_root:?}/$name"
     cp -R "$src_dir" "$dest_root/$name"
     rm -rf "$dest_root/$name/.git"
@@ -132,17 +133,23 @@ cmd_paste() {
     exit 1
   fi
 
+  # Ensure previously synced read-only dirs (e.g. from /nix/store) are writable before overwrite
+  local d
+  for d in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
+    [[ -d "$d" ]] && chmod -R u+w "$d" 2>/dev/null || true
+  done
+
   local repo_url skill_subpath extra_spec
-  while IFS='|' read -r repo_url skill_subpath extra_spec || [[ -n "$repo_url" ]]; do
+  while IFS='|' read -r -u 3 repo_url skill_subpath extra_spec || [[ -n "$repo_url" ]]; do
     [[ -z "$repo_url" || "$repo_url" == \#* ]] && continue
     local need_skills=0
-    if ! npx --yes skills add "$repo_url" -g -y --skill '*' --agent claude-code antigravity --full-depth; then
+    if ! npx --yes skills add "$repo_url" -g -y --skill '*' --agent claude-code antigravity --full-depth </dev/null; then
       need_skills=1
     fi
     if [[ "$need_skills" -eq 1 || -n "$extra_spec" ]]; then
       install_from_clone "$repo_url" "$skill_subpath" "$extra_spec" "$need_skills" || true
     fi
-  done < "$manifest"
+  done 3< "$manifest"
 }
 
 usage() {
