@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="${TERMSH_DIR:-$HOME/termsh}"
+BIN_PATH="$HOME/.local/bin/termsh"
+
+self_install() {
+  local src="$REPO_DIR/termsh"
+  [[ -f "$src" ]] || return 0
+  mkdir -p "$HOME/.local/bin"
+  if ! cmp -s "$src" "$BIN_PATH" 2>/dev/null; then
+    cp "$src" "$BIN_PATH"
+    chmod +x "$BIN_PATH"
+  fi
+}
+
+cmd_copy() {
+  local manifest="$REPO_DIR/skills.txt"
+  if [[ -L "$manifest" ]]; then
+    local tmp
+    tmp="$(mktemp)"
+    cp -L "$manifest" "$tmp"
+    rm -f "$manifest"
+    mv "$tmp" "$manifest"
+  fi
+
+  git -C "$REPO_DIR" add skills.txt
+  [[ -f "$REPO_DIR/termsh" ]] && git -C "$REPO_DIR" add termsh
+
+  if git -C "$REPO_DIR" diff --cached --quiet; then
+    echo "No changes to sync."
+    return 0
+  fi
+
+  git -C "$REPO_DIR" commit -m "chore: sync skills manifest"
+  git -C "$REPO_DIR" push
+}
+
+copy_skill_dir() {
+  local src_dir="$1" name="$2"
+  local dest_root
+  for dest_root in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
+    mkdir -p "$dest_root"
+    rm -rf "${dest_root:?}/$name"
+    cp -R "$src_dir" "$dest_root/$name"
+    rm -rf "$dest_root/$name/.git"
+  done
+}
+
+install_from_clone() {
+  local repo_url="$1" skill_subpath="$2" extra_spec="$3" need_skills="$4"
+  local tmpdir repo_dir repo_name
+  tmpdir="$(mktemp -d)"
+  repo_dir="$tmpdir/repo"
+  repo_name="$(basename "$repo_url" .git)"
+
+  if ! git clone --depth 1 --quiet "$repo_url" "$repo_dir"; then
+    echo "Warning: failed to clone $repo_url" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+
+  shopt -s nullglob
+  if [[ "$need_skills" -eq 1 ]]; then
+    if [[ "$skill_subpath" == "." ]]; then
+      copy_skill_dir "$repo_dir" "$repo_name"
+    else
+      local d
+      # shellcheck disable=SC2206
+      local matches=( "$repo_dir"/$skill_subpath )
+      for d in "${matches[@]}"; do
+        [[ -d "$d" && -f "$d/SKILL.md" ]] || continue
+        copy_skill_dir "$d" "$(basename "$d")"
+      done
+    fi
+  fi
+
+  if [[ -n "$extra_spec" ]]; then
+    local extra_type="${extra_spec%%:*}"
+    local extra_path="${extra_spec#*:}"
+    local f
+    case "$extra_type" in
+      agents)
+        mkdir -p "$HOME/.claude/agents"
+        for f in "$repo_dir/$extra_path"/*.md; do
+          cp "$f" "$HOME/.claude/agents/"
+        done
+        ;;
+      commands)
+        mkdir -p "$HOME/.claude/commands"
+        for f in "$repo_dir/$extra_path"/*.md; do
+          cp "$f" "$HOME/.claude/commands/"
+        done
+        ;;
+      agents_root)
+        mkdir -p "$HOME/.claude/agents"
+        for f in "$repo_dir"/*.md; do
+          case "$(basename "$f")" in
+            README.md|SKILL.md|LICENSE.md) continue ;;
+          esac
+          cp "$f" "$HOME/.claude/agents/"
+        done
+        ;;
+    esac
+  fi
+  shopt -u nullglob
+  rm -rf "$tmpdir"
+}
+
+cmd_paste() {
+  local cmd
+  for cmd in git node npx; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      echo "Missing dependency: $cmd. Run: pkg install nodejs git" >&2
+      exit 1
+    fi
+  done
+
+  local old_sum="" new_sum=""
+  [[ -f "$REPO_DIR/termsh" ]] && old_sum="$(cksum "$REPO_DIR/termsh")"
+  git -C "$REPO_DIR" pull --ff-only
+  [[ -f "$REPO_DIR/termsh" ]] && new_sum="$(cksum "$REPO_DIR/termsh")"
+  self_install
+
+  if [[ "$old_sum" != "$new_sum" && -z "${TERMSH_REEXEC:-}" ]]; then
+    TERMSH_REEXEC=1 exec "$BIN_PATH" paste
+  fi
+
+  local manifest="$REPO_DIR/skills.txt"
+  if [[ ! -f "$manifest" ]]; then
+    echo "Manifest not found: $manifest" >&2
+    exit 1
+  fi
+
+  local repo_url skill_subpath extra_spec
+  while IFS='|' read -r repo_url skill_subpath extra_spec || [[ -n "$repo_url" ]]; do
+    [[ -z "$repo_url" || "$repo_url" == \#* ]] && continue
+    local need_skills=0
+    if ! npx --yes skills add "$repo_url" -g -y --skill '*' --agent claude-code antigravity --full-depth; then
+      need_skills=1
+    fi
+    if [[ "$need_skills" -eq 1 || -n "$extra_spec" ]]; then
+      install_from_clone "$repo_url" "$skill_subpath" "$extra_spec" "$need_skills" || true
+    fi
+  done < "$manifest"
+}
+
+usage() {
+  echo "Usage: termsh copy | termsh paste" >&2
+  exit 1
+}
+
+self_install
+
+case "${1:-}" in
+  copy) cmd_copy ;;
+  paste) cmd_paste ;;
+  *) usage ;;
+esac

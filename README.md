@@ -1,6 +1,50 @@
 # termsh
 
-Termux setup scripts and adapted AI agent skills for downloading and clipping videos on Android.
+Termux setup scripts, skill sync CLI (`termsh`), and adapted AI agent skills for Android.
+
+## `termsh` (Skill Sync CLI)
+
+Syncs your NixOS-declared AI agent skills (`skills.txt`) from PC to Termux.
+
+### PC Setup (NixOS)
+
+1. Add the manifest generator to `/etc/nixos/home.nix`:
+
+```nix
+home.file."termsh/skills.txt".text = ''
+  https://github.com/DietrichGebert/ponytail|skills/ponytail|
+  https://github.com/addyosmani/agent-skills|skills/*|
+  https://github.com/AgriciDaniel/claude-obsidian|skills/*|agents:agents
+  https://github.com/eugeniughelbur/obsidian-second-brain|.|commands:commands
+  https://github.com/amosblomqvist/learnharness|skills/learnharness|
+  https://github.com/emilkowalski/skills|skills/*|
+  https://github.com/vercel-labs/skills|skills/*|
+  https://github.com/SimoneAvogadro/android-reverse-engineering-skill|plugins/android-reverse-engineering/skills/*|
+  https://github.com/janestreet/agent_skills|*|agents_root
+'';
+```
+
+2. Ensure `~/.local/bin` is on your `PATH`, then run `~/termsh/termsh copy` once (it self-installs to `~/.local/bin/termsh`).
+3. After each `nixos-rebuild`, run:
+
+```bash
+termsh copy
+```
+
+### Phone Setup (Termux)
+
+```bash
+pkg install nodejs git
+git clone https://github.com/LuckyToShine/termsh.git ~/termsh
+export PATH="$HOME/.local/bin:$PATH"
+~/termsh/termsh paste
+```
+
+After the first run, sync updates anytime with:
+
+```bash
+termsh paste
+```
 
 ## `termux-clip.sh`
 

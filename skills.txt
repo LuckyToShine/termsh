@@ -1,0 +1,9 @@
+https://github.com/DietrichGebert/ponytail|skills/ponytail|
+https://github.com/addyosmani/agent-skills|skills/*|
+https://github.com/AgriciDaniel/claude-obsidian|skills/*|agents:agents
+https://github.com/eugeniughelbur/obsidian-second-brain|.|commands:commands
+https://github.com/amosblomqvist/learnharness|skills/learnharness|
+https://github.com/emilkowalski/skills|skills/*|
+https://github.com/vercel-labs/skills|skills/*|
+https://github.com/SimoneAvogadro/android-reverse-engineering-skill|plugins/android-reverse-engineering/skills/*|
+https://github.com/janestreet/agent_skills|*|agents_root
