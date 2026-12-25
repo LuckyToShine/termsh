@@ -12,8 +12,10 @@ self_install() {
   [[ -f "$src" ]] || return 0
   mkdir -p "$HOME/.local/bin"
   if ! cmp -s "$src" "$BIN_PATH" 2>/dev/null; then
-    cp "$src" "$BIN_PATH"
-    chmod +x "$BIN_PATH"
+    # Bash reads a script while running it, so replace the file instead of writing into it.
+    cp "$src" "$BIN_PATH.new"
+    chmod +x "$BIN_PATH.new"
+    mv -f "$BIN_PATH.new" "$BIN_PATH"
   fi
 }
 
