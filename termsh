@@ -3,6 +3,9 @@ set -euo pipefail
 
 REPO_DIR="${TERMSH_DIR:-$HOME/termsh}"
 BIN_PATH="$HOME/.local/bin/termsh"
+SKILL_ROOTS=("$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills")
+VIDEO_VISION="claude-video-vision"
+KEEP_VIDEO_VISION=0
 
 self_install() {
   local src="$REPO_DIR/termsh"
@@ -36,10 +39,23 @@ cmd_copy() {
   git -C "$REPO_DIR" push
 }
 
+should_keep_video_vision() {
+  local root
+  [[ "${PREFIX:-}" == *com.termux* ]] && return 0
+  for root in "${SKILL_ROOTS[@]}"; do
+    # -L also catches a symlink whose target is missing.
+    [[ -e "$root/$VIDEO_VISION" || -L "$root/$VIDEO_VISION" ]] && return 0
+  done
+  return 1
+}
+
 copy_skill_dir() {
   local src_dir="$1" name="$2"
   local dest_root
-  for dest_root in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
+  if [[ "$KEEP_VIDEO_VISION" -eq 1 && "$name" == "$VIDEO_VISION" ]]; then
+    return 0
+  fi
+  for dest_root in "${SKILL_ROOTS[@]}"; do
     mkdir -p "$dest_root"
     [[ -e "$dest_root/$name" ]] && chmod -R u+w "$dest_root/$name" 2>/dev/null || true
     rm -rf "${dest_root:?}/$name"
@@ -124,7 +140,7 @@ cmd_paste() {
   self_install
 
   if [[ "$old_sum" != "$new_sum" && -z "${TERMSH_REEXEC:-}" ]]; then
-    TERMSH_REEXEC=1 exec "$BIN_PATH" paste
+    TERMSH_REEXEC=1 exec "$BIN_PATH" paste "$@"
   fi
 
   local manifest="$REPO_DIR/skills.txt"
@@ -133,17 +149,36 @@ cmd_paste() {
     exit 1
   fi
 
+  local skills_cli=(npx --yes skills) exclude=()
+  if [[ "${1:-}" != "--force-video-vision" ]] && should_keep_video_vision; then
+    KEEP_VIDEO_VISION=1
+    # Older cached versions of the CLI have no --exclude, so npx must not reuse one.
+    skills_cli=(npx --yes 'skills@^1.12.2')
+    # A glob because the CLI turns names like "Claude Video Vision" into the same directory.
+    exclude=(--exclude '*claude*video*vision*')
+    echo "Skipping $VIDEO_VISION: this is Termux or a local copy exists. Use 'termsh paste --force-video-vision' to install it anyway."
+  fi
+
   # Ensure previously synced read-only dirs (e.g. from /nix/store) are writable before overwrite
   local d
-  for d in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.gemini/config/skills"; do
-    [[ -d "$d" ]] && chmod -R u+w "$d" 2>/dev/null || true
+  for d in "${SKILL_ROOTS[@]}"; do
+    [[ -d "$d" ]] || continue
+    if [[ "$KEEP_VIDEO_VISION" -eq 1 ]]; then
+      find -H "$d" -path "$d/$VIDEO_VISION" -prune -o ! -type l -exec chmod u+w {} + 2>/dev/null || true
+    else
+      chmod -R u+w "$d" 2>/dev/null || true
+    fi
   done
 
   local repo_url skill_subpath extra_spec
   while IFS='|' read -r -u 3 repo_url skill_subpath extra_spec || [[ -n "$repo_url" ]]; do
     [[ -z "$repo_url" || "$repo_url" == \#* ]] && continue
+    if [[ "$KEEP_VIDEO_VISION" -eq 1 && "${repo_url,,}" == *"$VIDEO_VISION"* ]]; then
+      echo "Skipped $repo_url"
+      continue
+    fi
     local need_skills=0
-    if ! npx --yes skills add "$repo_url" -g -y --skill '*' --agent claude-code antigravity --full-depth </dev/null; then
+    if ! "${skills_cli[@]}" add "$repo_url" -g -y --skill '*' "${exclude[@]}" --agent claude-code antigravity --full-depth </dev/null; then
       need_skills=1
     fi
     if [[ "$need_skills" -eq 1 || -n "$extra_spec" ]]; then
@@ -153,7 +188,8 @@ cmd_paste() {
 }
 
 usage() {
-  echo "Usage: termsh copy | termsh paste" >&2
+  echo "Usage: termsh copy | termsh paste [--force-video-vision]" >&2
+  echo "  --force-video-vision  overwrite $VIDEO_VISION even on Termux or when a local copy exists" >&2
   exit 1
 }
 
@@ -161,6 +197,9 @@ self_install
 
 case "${1:-}" in
   copy) cmd_copy ;;
-  paste) cmd_paste ;;
+  paste)
+    [[ $# -eq 1 || ( $# -eq 2 && "$2" == "--force-video-vision" ) ]] || usage
+    cmd_paste "${@:2}"
+    ;;
   *) usage ;;
 esac

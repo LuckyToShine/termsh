@@ -46,6 +46,8 @@ After the first run, sync updates anytime with:
 termsh paste
 ```
 
+On Termux, or anywhere a local `claude-video-vision` skill already exists, `termsh paste` leaves that skill alone; pass `--force-video-vision` to overwrite it.
+
 ## `termux-clip.sh`
 
 Sets up a Termux video-clipping environment in one pass:
