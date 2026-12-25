@@ -78,6 +78,16 @@ Skip the local `whisper.cpp` build if you prefer Groq or OpenAI Whisper APIs (`G
 ./termux-clip.sh --api-only
 ```
 
+## `cleansm`
+
+Shows how much space photos and videos use in `/storage/emulated/0`, and deletes them on request. It always skips `Documents/obsidian` and `Termux`. Needs storage access (`termux-setup-storage`); uses `fd` if installed, otherwise `find`.
+
+```bash
+cp ~/termsh/cleansm ~/.local/bin/cleansm && chmod +x ~/.local/bin/cleansm
+cleansm           # dry run: count, total size, largest folders
+cleansm --apply   # delete everything found, permanently
+```
+
 ## Included Skills
 
 - `skills/clipify/` — Termux-adapted `clipify` (`SKILL.md` + `scripts/`):

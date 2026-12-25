@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=/storage/emulated/0
+EXTENSIONS='mp4|mkv|mov|webm|jpg|jpeg|png|webp|heic|heif|gif|bmp|dng'
+
+usage() {
+  cat <<'EOT'
+Usage: cleansm [--apply] [--help]
+
+Finds photos and videos in Android shared storage and shows how much space they use.
+Documents/obsidian and Termux are never touched.
+
+Options:
+  --apply      Permanently delete the files found (there is no trash or undo)
+  -h, --help   Show this help message
+EOT
+}
+
+# Android storage ignores case, so the protected paths do too.
+is_protected() {
+  case "${1,,}" in
+    "${ROOT,,}"/documents/obsidian/*|"${ROOT,,}"/termux/*) return 0 ;;
+  esac
+  return 1
+}
+
+find_media() {
+  if command -v fd >/dev/null 2>&1; then
+    # A leading slash anchors an exclude to the search root.
+    fd --unrestricted --ignore-case --show-errors --type f --print0 \
+      --exclude '/[Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss]/[Oo][Bb][Ss][Ii][Dd][Ii][Aa][Nn]' \
+      --exclude '/[Tt][Ee][Rr][Mm][Uu][Xx]' \
+      -- "\\.($EXTENSIONS)\$" "$ROOT"
+  else
+    # grep does the matching because find on Android misses names that are not valid UTF-8.
+    # Its exit status 1 only means that nothing matched.
+    find "$ROOT" \
+      \( -ipath "$ROOT/documents/obsidian" -o -ipath "$ROOT/termux" \) -prune \
+      -o -type f -print0 | { grep -zaiE "\\.($EXTENSIONS)\$" || [[ $? -eq 1 ]]; }
+  fi
+}
+
+# Writes "<bytes> <path>" records, null-terminated, to $TMP/files.
+scan() {
+  local status=0
+  find_media > "$TMP/found" 2> "$TMP/errors" || status=$?
+
+  # Unreadable folders are expected. Any other error means the list cannot be trusted.
+  if [[ "$status" -gt 1 || ( "$status" -ne 0 && ! -s "$TMP/errors" ) ]] ||
+    grep -qv 'Permission denied' "$TMP/errors"; then
+    cat "$TMP/errors" >&2
+    echo "Error: the file search failed (exit $status). Nothing was deleted." >&2
+    exit 1
+  fi
+  # Android always blocks these two folders, so only mention others.
+  grep -Ev "$ROOT/Android/(data|obb)[/':’]" "$TMP/errors" >&2 || true
+
+  if ! xargs -0 -r stat --printf '%s %n\0' -- < "$TMP/found" > "$TMP/files"; then
+    echo "Error: could not read some file sizes. Nothing was deleted; run cleansm again." >&2
+    exit 1
+  fi
+}
+
+human() {
+  numfmt --to=iec-i --suffix=B "$@"
+}
+
+# Prints the sizes in the named associative array, largest first.
+print_sizes() {
+  local -n sizes="$1"
+  local name
+  for name in "${!sizes[@]}"; do
+    printf '%s\t%s\n' "${sizes["$name"]}" "${name//[[:cntrl:]]/?}"
+  done | sort -rn | human --delimiter=$'\t' --field=1 --padding=9
+}
+
+report() {
+  local record size file top dir count=0 total=0
+  local -A by_top=() by_dir=()
+  while IFS= read -r -d '' record; do
+    size="${record%% *}"
+    file="${record#* }"
+    file="${file#"$ROOT"/}"
+    top="(top level)" dir="(top level)"
+    if [[ "$file" == */* ]]; then
+      top="${file%%/*}" dir="${file%/*}"
+    fi
+    count=$((count + 1))
+    total=$((total + size))
+    by_top["$top"]=$((${by_top["$top"]:-0} + size))
+    by_dir["$dir"]=$((${by_dir["$dir"]:-0} + size))
+  done < "$TMP/files"
+
+  echo "Media files: $count"
+  echo "Reclaimable: $(human "$total")"
+  [[ "$count" -gt 0 ]] || return 0
+  echo ""
+  echo "By top-level folder:"
+  print_sizes by_top
+  echo ""
+  echo "Top space hogs:"
+  print_sizes by_dir | sed -n '1,10p'
+  echo ""
+  echo "Dry run, nothing was deleted. Run 'cleansm --apply' to delete these files permanently."
+}
+
+delete_media() {
+  local record size file deleted=0 freed=0 failed=0
+  while IFS= read -r -d '' record; do
+    size="${record%% *}"
+    file="${record#* }"
+    if [[ "$file" != "$ROOT"/* || -L "$file" ]] || is_protected "$file"; then
+      printf 'Refusing to delete: %q\n' "$file" >&2
+      failed=$((failed + 1))
+    # One rm per file keeps the count exact. Without a terminal, rm never prompts.
+    elif rm -- "$file" < /dev/null; then
+      deleted=$((deleted + 1))
+      freed=$((freed + size))
+    else
+      failed=$((failed + 1))
+    fi
+  done < "$TMP/files"
+
+  echo "Files deleted: $deleted"
+  echo "Space freed: $(human "$freed")"
+  if [[ "$failed" -gt 0 ]]; then
+    echo "Error: $failed files could not be deleted." >&2
+    return 1
+  fi
+}
+
+APPLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --apply) APPLY=1 ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+if ! ls "$ROOT" >/dev/null 2>&1; then
+  echo "Error: cannot read $ROOT. Run termux-setup-storage and allow storage access." >&2
+  exit 1
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+scan
+if [[ "$APPLY" -eq 1 ]]; then
+  delete_media
+else
+  report
+fi
